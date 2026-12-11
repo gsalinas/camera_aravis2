@@ -730,22 +730,30 @@ void CameraDriver::filterParameterListNames(
                                         "'" + tmp_feature_name + "' is not as specified.");
 
         //--- Acquisition Frame Count
-        //--- get and set only if acquisition mode is set to multi frame
+        //--- set and check only if acquisition mode is set to multi frame. The check must stay
+        //--- inside this block: otherwise, in other modes, it runs with the name, value and
+        //--- is_parameter_set left over from 'AcquisitionMode' and compares the mode string
+        //--- against an integer, logging a type exception and a bogus "'AcquisitionMode' is not
+        //--- as specified" warning.
+        tmp_feature_name = "AcquisitionFrameCount";
         if (arv_acquisition_mode_from_string(acq_ctrl.acquisition_mode.c_str()) ==
             ARV_ACQUISITION_MODE_MULTI_FRAME)
         {
-            tmp_feature_name = "AcquisitionFrameCount";
             RCLCPP_DEBUG(logger_, "Evaluating 'AcquisitionControl.%s' for stream %i.",
                          tmp_feature_name.c_str(), i);
             is_parameter_set = getAcquisitionControlParameter(tmp_feature_name, tmp_param_value);
             if (is_parameter_set)
                 setFeatureValueFromParameter<int64_t>(tmp_feature_name, tmp_param_value, i);
+            getFeatureValue<int>(tmp_feature_name, acq_ctrl.frame_count);
+            if (is_parameter_set &&
+                !isParameterValueEqualTo<int64_t>(tmp_param_value, acq_ctrl.frame_count, i))
+                config_warn_msgs_.push_back("Stream " + std::to_string(i) + ": " +
+                                            "'" + tmp_feature_name + "' is not as specified.");
         }
-        getFeatureValue<int>(tmp_feature_name, acq_ctrl.frame_count);
-        if (is_parameter_set &&
-            !isParameterValueEqualTo<int64_t>(tmp_param_value, acq_ctrl.frame_count, i))
-            config_warn_msgs_.push_back("Stream " + std::to_string(i) + ": " +
-                                        "'" + tmp_feature_name + "' is not as specified.");
+        else
+        {
+            getFeatureValue<int>(tmp_feature_name, acq_ctrl.frame_count);
+        }
 
         //--- Exposure Mode
         tmp_feature_name = "ExposureMode";
