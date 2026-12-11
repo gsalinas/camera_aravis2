@@ -54,7 +54,8 @@ CameraDriver::CameraDriver(const std::string& name, const rclcpp::NodeOptions& o
   p_parameter_callback_handle_(nullptr),
   is_diagnostics_published_(false),
   p_diagnostic_pub_(nullptr),
-  current_num_subscribers_(0)
+  current_num_subscribers_(0),
+  is_acquiring_(false)
 {
 }
 
@@ -1102,47 +1103,46 @@ bool CameraDriver::initializeServices()
 
 #ifdef WITH_MATCHED_EVENTS
 //==================================================================================================
-void CameraDriver::handleMessageSubscriptionChange(rclcpp::MatchedInfo& iEventInfo)
+void CameraDriver::handleMessageSubscriptionChange(rclcpp::MatchedInfo& /*iEventInfo*/)
 {
     GuardedGError err;
 
-    //--- evaluate whether to start or stop acquisition only if device is available and if the
-    //--- node is initialized.
-    if (p_device_ && this->is_initialized_)
-    {
-        //--- if the new subscriber count of the matched event is greater than 0 and if there were
-        //--- no subscriber so far, start acquisition
-        if (iEventInfo.current_count > 0 && current_num_subscribers_ == 0)
-        {
-            RCLCPP_INFO(logger_, "|-> Acquisition start.");
+    //--- Matched events arrive from several publishers (image, camera_info, transport plugins)
+    //--- and can be reordered or coalesced when subscribers come and go quickly. So don't act on
+    //--- the event's counts: compare the actual number of subscribers over all streams with
+    //--- whether we are acquiring, and start or stop to match.
+    std::lock_guard<std::mutex> lock(acquisition_mutex_);
 
-            arv_device_execute_command(p_device_, "AcquisitionStart", err.ref());
-            CHECK_GERROR_MSG(err, logger_, "In executing 'AcquisitionStart'.");
-        }
-        //--- if the new subscriber count of the matched event is equal to 0 and if there were
-        //--- subscribers until now, stop acquisition
-        else if (iEventInfo.current_count == 0 && current_num_subscribers_ > 0)
-        {
-            RCLCPP_INFO(logger_, "->| Acquisition stop.");
-
-            arv_device_execute_command(p_device_, "AcquisitionStop", err.ref());
-            CHECK_GERROR_MSG(err, logger_, "In executing 'AcquisitionStop'.");
-        }
-    }
-    else
+    if (!p_device_ || !this->is_initialized_)
     {
         RCLCPP_WARN(logger_, "Subscription change detected but no action taken. "
                              "Reason: p_device_ is NULL or node is not initialized.");
         return;
     }
 
-    //--- get the maximum number of subscribers over all streams and assign to the member variable
     current_num_subscribers_ = 0;
     for (uint i = 0; i < streams_.size(); ++i)
     {
         current_num_subscribers_ =
           std::max(static_cast<int>(streams_[i].camera_pub.getNumSubscribers()),
                    current_num_subscribers_);
+    }
+
+    if (current_num_subscribers_ > 0 && !is_acquiring_)
+    {
+        RCLCPP_INFO(logger_, "|-> Acquisition start.");
+
+        arv_device_execute_command(p_device_, "AcquisitionStart", err.ref());
+        CHECK_GERROR_MSG(err, logger_, "In executing 'AcquisitionStart'.");
+        is_acquiring_ = true;
+    }
+    else if (current_num_subscribers_ == 0 && is_acquiring_)
+    {
+        RCLCPP_INFO(logger_, "->| Acquisition stop.");
+
+        arv_device_execute_command(p_device_, "AcquisitionStop", err.ref());
+        CHECK_GERROR_MSG(err, logger_, "In executing 'AcquisitionStop'.");
+        is_acquiring_ = false;
     }
 }
 #endif
@@ -1771,6 +1771,7 @@ void CameraDriver::spawnCameraStreams()
 
         arv_device_execute_command(p_device_, "AcquisitionStart", err.ref());
         CHECK_GERROR_MSG(err, logger_, "In executing 'AcquisitionStart'.");
+        is_acquiring_ = true;
     }
 
     this->is_initialized_ = true;

@@ -34,6 +34,7 @@
 
 // Std
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -567,6 +568,12 @@ class CameraDriver : public CameraAravisNodeBase
 
     /// Number of subscribers currently connected to the message topic.
     int current_num_subscribers_;
+
+    /// Whether AcquisitionStart has been sent without a matching AcquisitionStop.
+    bool is_acquiring_;
+
+    /// Serializes acquisition start/stop decisions across matched-event callbacks.
+    std::mutex acquisition_mutex_;
 
     /// YAML node holding diagnostic features
     YAML::Node diagnostic_features_;
